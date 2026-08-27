@@ -1,0 +1,150 @@
+"""
+services/export_service.py — Convert keyframe data to various export formats.
+
+to_json(data)            → pretty-printed JSON string
+to_csv(data)             → CSV string with one row per keyframe
+to_blender_script(data)  → complete Blender Python (.py) script string
+"""
+import csv
+import io
+import json
+from typing import Any
+
+
+def to_json(data: Any) -> str:
+    """Return pretty-printed JSON of the full keyframe data object."""
+    return json.dumps(data, indent=2)
+
+
+def to_csv(data: dict) -> str:
+    """
+    CSV with header row:
+    object_name,frame,x,y,z,rotation_x,rotation_y,rotation_z,scale,opacity,easing
+    One row per keyframe across all objects.
+    """
+    output = io.StringIO()
+    fieldnames = [
+        "object_name", "frame", "x", "y", "z",
+        "rotation_x", "rotation_y", "rotation_z",
+        "scale", "opacity", "easing",
+    ]
+    writer = csv.DictWriter(output, fieldnames=fieldnames)
+    writer.writeheader()
+
+    for obj in data.get("objects", []):
+        name = obj.get("name", "object")
+        for kf in obj.get("keyframes", []):
+            writer.writerow({
+                "object_name": name,
+                "frame": kf.get("frame", 0),
+                "x": kf.get("x", 0.0),
+                "y": kf.get("y", 0.0),
+                "z": kf.get("z", 0.0),
+                "rotation_x": kf.get("rotation_x", 0.0),
+                "rotation_y": kf.get("rotation_y", 0.0),
+                "rotation_z": kf.get("rotation_z", 0.0),
+                "scale": kf.get("scale", 1.0),
+                "opacity": kf.get("opacity", 1.0),
+                "easing": kf.get("easing", "linear"),
+            })
+
+    return output.getvalue()
+
+
+def to_blender_script(data: dict) -> str:
+    """
+    Returns a complete Blender Python (.py) script that:
+    1. Sets scene frame range
+    2. Creates or reuses objects by name
+    3. Inserts keyframes for location, rotation_euler, and scale
+    4. Sets interpolation type based on the easing value
+    """
+    easing_map = {
+        "linear":      ("LINEAR",  "LINEAR"),
+        "ease_in":     ("SINE",    "AUTO_EASE_IN"),
+        "ease_out":    ("SINE",    "AUTO_EASE_OUT"),
+        "ease_in_out": ("SINE",    "AUTO"),
+        "spring":      ("ELASTIC", "AUTO"),
+        "bounce":      ("BOUNCE",  "AUTO"),
+    }
+
+    # Compute max frame across all objects
+    max_frame = 0
+    for obj in data.get("objects", []):
+        for kf in obj.get("keyframes", []):
+            f = kf.get("frame", 0)
+            if f > max_frame:
+                max_frame = f
+
+    lines = [
+        '"""',
+        "Kinara Export — Blender Python Script",
+        "Run in Blender's Scripting workspace (Text Editor → Run Script).",
+        "Requires Blender 3.0+. Creates or updates objects named after",
+        "each animated object in your scene.",
+        '"""',
+        "import bpy",
+        "from math import radians",
+        "",
+        f"bpy.context.scene.frame_start = 0",
+        f"bpy.context.scene.frame_end = {max_frame}",
+        "",
+    ]
+
+    for obj in data.get("objects", []):
+        name = obj.get("name", "object")
+        safe_name = name.replace('"', '\\"')
+        keyframes = obj.get("keyframes", [])
+
+        lines += [
+            f"# --- Object: {name} ---",
+            f'obj_name = "{safe_name}"',
+            "if obj_name in bpy.data.objects:",
+            "    obj = bpy.data.objects[obj_name]",
+            "else:",
+            "    bpy.ops.object.empty_add()",
+            "    obj = bpy.context.active_object",
+            "    obj.name = obj_name",
+            "",
+            "# Deselect all, then select and activate this object",
+            "bpy.ops.object.select_all(action='DESELECT')",
+            "obj.select_set(True)",
+            "bpy.context.view_layer.objects.active = obj",
+            "",
+        ]
+
+        for kf in keyframes:
+            frame = kf.get("frame", 0)
+            x = kf.get("x", 0.0)
+            y = kf.get("y", 0.0)
+            z = kf.get("z", 0.0)
+            rx = kf.get("rotation_x", 0.0)
+            ry = kf.get("rotation_y", 0.0)
+            rz = kf.get("rotation_z", 0.0)
+            scale = kf.get("scale", 1.0)
+            easing = kf.get("easing", "linear")
+            interp, handle = easing_map.get(easing, ("LINEAR", "AUTO"))
+
+            lines += [
+                f"bpy.context.scene.frame_set({frame})",
+                f"obj.location = ({x}, {y}, {z})",
+                f"obj.rotation_euler = (radians({rx}), radians({ry}), radians({rz}))",
+                f"obj.scale = ({scale}, {scale}, {scale})",
+                f'obj.keyframe_insert("location", frame={frame})',
+                f'obj.keyframe_insert("rotation_euler", frame={frame})',
+                f'obj.keyframe_insert("scale", frame={frame})',
+                "# Set interpolation",
+                "if obj.animation_data and obj.animation_data.action:",
+                "    for fcurve in obj.animation_data.action.fcurves:",
+                "        for kfp in fcurve.keyframe_points:",
+                f"            if kfp.co[0] == {frame}:",
+                f'                kfp.interpolation = "{interp}"',
+                f'                kfp.handle_right_type = "{handle}"',
+                f'                kfp.handle_left_type = "{handle}"',
+                "",
+            ]
+
+        lines.append("")
+
+    lines.append('print("Kinara: import complete.")')
+    return "\n".join(lines)

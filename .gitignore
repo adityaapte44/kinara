@@ -1,0 +1,17 @@
+.env
+.env.local
+.env.*.local
+*.db
+__pycache__/
+.venv/
+venv/
+node_modules/
+dist/
+build/
+.pytest_cache/
+*.pyc
+.DS_Store
+*.egg-info/
+.vscode/
+.idea/
+*.log

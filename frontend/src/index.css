@@ -1,0 +1,159 @@
+@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,200;0,400;1,200&family=DM+Mono:wght@300;400&display=swap');
+
+/* ── Custom Properties ─────────────────────────────────── */
+:root {
+  --black:      #0A0A0A;
+  --white:      #F5F4F0;
+  --gray-900:   #141414;
+  --gray-700:   #2C2C2C;
+  --gray-500:   #6B6B6B;
+  --gray-300:   #ADADAD;
+  --gray-100:   #E8E7E3;
+  --accent:     #C8FF00;
+
+  --text-xs:    0.625rem;
+  --text-sm:    0.75rem;
+  --text-base:  0.875rem;
+  --text-lg:    1.125rem;
+  --text-xl:    2rem;
+  --text-2xl:   3.5rem;
+  --text-3xl:   6rem;
+
+  --space-1:  4px;
+  --space-2:  8px;
+  --space-3:  16px;
+  --space-4:  24px;
+  --space-5:  40px;
+  --space-6:  64px;
+  --space-7:  96px;
+  --space-8:  140px;
+
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --border:   1px solid rgba(255, 255, 255, 0.08);
+}
+
+/* ── Reset ─────────────────────────────────────────────── */
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html {
+  scroll-behavior: smooth;
+  cursor: none;
+}
+
+body {
+  background: var(--black);
+  color: var(--white);
+  font-family: 'DM Mono', 'JetBrains Mono', monospace;
+  font-size: var(--text-base);
+  font-weight: 300;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+
+a, button, [data-hover] {
+  cursor: none;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+button {
+  background: none;
+  border: none;
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+  cursor: none;
+}
+
+input, textarea {
+  font-family: 'DM Mono', 'JetBrains Mono', monospace;
+  font-size: var(--text-base);
+  color: var(--white);
+  background: transparent;
+  border: none;
+  outline: none;
+  width: 100%;
+  cursor: none;
+}
+
+input::placeholder, textarea::placeholder {
+  color: var(--gray-700);
+}
+
+textarea {
+  resize: none;
+}
+
+/* ── Typography helpers ────────────────────────────────── */
+.display {
+  font-family: 'Playfair Display', 'Georgia', serif;
+  font-weight: 200;
+  letter-spacing: -0.03em;
+  line-height: 0.95;
+}
+
+.display-italic {
+  font-family: 'Playfair Display', 'Georgia', serif;
+  font-weight: 200;
+  font-style: italic;
+  letter-spacing: -0.03em;
+  line-height: 0.95;
+}
+
+.mono-label {
+  font-family: 'DM Mono', monospace;
+  font-weight: 400;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-size: var(--text-xs);
+  color: var(--gray-500);
+}
+
+/* ── Page padding ──────────────────────────────────────── */
+.page-x {
+  padding-left: clamp(24px, 4vw, 64px);
+  padding-right: clamp(24px, 4vw, 64px);
+}
+
+/* ── 12-col grid ───────────────────────────────────────── */
+.grid-12 {
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+  gap: 24px;
+}
+
+/* ── Utility borders ───────────────────────────────────── */
+.border-t { border-top: var(--border); }
+.border-b { border-bottom: var(--border); }
+.border-r { border-right: var(--border); }
+.border-l { border-left: var(--border); }
+
+/* ── Scroll-triggered fade-up ──────────────────────────── */
+.fade-up {
+  opacity: 0;
+  transform: translateY(24px);
+  transition: opacity 600ms var(--ease-out), transform 600ms var(--ease-out);
+}
+.fade-up.visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+/* ── Scrollbar ─────────────────────────────────────────── */
+::-webkit-scrollbar { width: 4px; }
+::-webkit-scrollbar-track { background: var(--black); }
+::-webkit-scrollbar-thumb { background: var(--gray-700); }
+
+/* ── Selection ─────────────────────────────────────────── */
+::selection {
+  background: var(--accent);
+  color: var(--black);
+}
