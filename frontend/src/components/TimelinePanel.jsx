@@ -33,13 +33,17 @@ export default function TimelinePanel({ data, currentFrame, onFrameChange, onObj
     const canvas = canvasRef.current
     if (!canvas) return
     const ctx = canvas.getContext('2d')
-    const W = canvas.width
+    // Draw in CSS pixels; the backing store is scaled for HiDPI screens
+    const dpr = window.devicePixelRatio || 1
+    const W = canvas.width / dpr
+    const H = canvas.height / dpr
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
     const trackW = (W - LABEL_W - END_PAD) * zoom
 
-    ctx.clearRect(0, 0, W, canvas.height)
+    ctx.clearRect(0, 0, W, H)
     // Canvas can't resolve CSS variables, so use the raw palette values
     ctx.fillStyle = '#0A0A0A' // --black
-    ctx.fillRect(0, 0, W, canvas.height)
+    ctx.fillRect(0, 0, W, H)
 
     // Ruler
     ctx.fillStyle = '#141414'
@@ -105,14 +109,14 @@ export default function TimelinePanel({ data, currentFrame, onFrameChange, onObj
 
     // Label separator
     ctx.fillStyle = 'rgba(255,255,255,0.08)'
-    ctx.fillRect(LABEL_W, 0, 1, canvas.height)
+    ctx.fillRect(LABEL_W, 0, 1, H)
 
     // Playhead
     const phX = LABEL_W + (currentFrame / maxFrame) * trackW
     if (phX <= W) {
       ctx.strokeStyle = '#C8FF00'
       ctx.lineWidth = 1
-      ctx.beginPath(); ctx.moveTo(phX, 0); ctx.lineTo(phX, canvas.height); ctx.stroke()
+      ctx.beginPath(); ctx.moveTo(phX, 0); ctx.lineTo(phX, H); ctx.stroke()
       // Triangle handle
       ctx.fillStyle = '#C8FF00'
       ctx.beginPath()
@@ -130,8 +134,11 @@ export default function TimelinePanel({ data, currentFrame, onFrameChange, onObj
     const ro = new ResizeObserver(() => {
       const canvas = canvasRef.current
       if (!canvas) return
-      canvas.width = container.clientWidth
-      canvas.height = canvasH
+      const dpr = window.devicePixelRatio || 1
+      canvas.width = Math.round(container.clientWidth * dpr)
+      canvas.height = Math.round(canvasH * dpr)
+      canvas.style.width = `${container.clientWidth}px`
+      canvas.style.height = `${canvasH}px`
       draw(frame)
     })
     ro.observe(container)
@@ -143,7 +150,7 @@ export default function TimelinePanel({ data, currentFrame, onFrameChange, onObj
   function xToFrame(x) {
     const canvas = canvasRef.current
     if (!canvas) return 0
-    const trackW = (canvas.width - LABEL_W - END_PAD) * zoom
+    const trackW = (canvas.clientWidth - LABEL_W - END_PAD) * zoom
     return Math.max(0, Math.min(maxFrame, Math.round(((x - LABEL_W) / trackW) * maxFrame)))
   }
 
@@ -192,7 +199,7 @@ export default function TimelinePanel({ data, currentFrame, onFrameChange, onObj
 
     // Tooltip hit test
     const canvas = canvasRef.current
-    const trackW = (canvas.width - LABEL_W - END_PAD) * zoom
+    const trackW = (canvas.clientWidth - LABEL_W - END_PAD) * zoom
     let hit = null
     objects.forEach((obj, i) => {
       const mid = RULER_H + i * TRACK_H + TRACK_H / 2
