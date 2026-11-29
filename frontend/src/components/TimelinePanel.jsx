@@ -9,6 +9,7 @@ const LABEL_W = 120
 const TRACK_H = 48
 const RULER_H = 20
 const DOT_R = 5
+const END_PAD = 24 // room after the last frame for its dot, ring and ruler number
 
 export default function TimelinePanel({ data, onFrameChange, onObjectSelect }) {
   const canvasRef = useRef(null)
@@ -32,7 +33,7 @@ export default function TimelinePanel({ data, onFrameChange, onObjectSelect }) {
     if (!canvas) return
     const ctx = canvas.getContext('2d')
     const W = canvas.width
-    const trackW = (W - LABEL_W) * zoom
+    const trackW = (W - LABEL_W - END_PAD) * zoom
 
     ctx.clearRect(0, 0, W, canvas.height)
     // Canvas can't resolve CSS variables, so use the raw palette values
@@ -141,7 +142,7 @@ export default function TimelinePanel({ data, onFrameChange, onObjectSelect }) {
   function xToFrame(x) {
     const canvas = canvasRef.current
     if (!canvas) return 0
-    const trackW = (canvas.width - LABEL_W) * zoom
+    const trackW = (canvas.width - LABEL_W - END_PAD) * zoom
     return Math.max(0, Math.min(maxFrame, Math.round(((x - LABEL_W) / trackW) * maxFrame)))
   }
 
@@ -181,7 +182,7 @@ export default function TimelinePanel({ data, onFrameChange, onObjectSelect }) {
 
     // Tooltip hit test
     const canvas = canvasRef.current
-    const trackW = (canvas.width - LABEL_W) * zoom
+    const trackW = (canvas.width - LABEL_W - END_PAD) * zoom
     let hit = null
     objects.forEach((obj, i) => {
       const mid = RULER_H + i * TRACK_H + TRACK_H / 2
