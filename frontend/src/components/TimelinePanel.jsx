@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from 'react'
+import { interpolateAtFrame } from '../lib/interpolate'
 
 const EASING_COLORS = {
   linear: '#6B6B6B', ease_in: '#378ADD', ease_out: '#639922',
@@ -8,26 +9,6 @@ const LABEL_W = 120
 const TRACK_H = 48
 const RULER_H = 20
 const DOT_R = 5
-
-function lerp(a, b, t) { return a + (b - a) * t }
-
-function interpolateAtFrame(keyframes, frame) {
-  if (!keyframes?.length) return null
-  const sorted = [...keyframes].sort((a, b) => a.frame - b.frame)
-  if (frame <= sorted[0].frame) return sorted[0]
-  if (frame >= sorted[sorted.length - 1].frame) return sorted[sorted.length - 1]
-  for (let i = 0; i < sorted.length - 1; i++) {
-    if (frame >= sorted[i].frame && frame <= sorted[i + 1].frame) {
-      const t = (frame - sorted[i].frame) / (sorted[i + 1].frame - sorted[i].frame)
-      const a = sorted[i], b = sorted[i + 1]
-      return { x: lerp(a.x,b.x,t), y: lerp(a.y,b.y,t), z: lerp(a.z,b.z,t),
-        rotation_x: lerp(a.rotation_x,b.rotation_x,t), rotation_y: lerp(a.rotation_y,b.rotation_y,t),
-        rotation_z: lerp(a.rotation_z,b.rotation_z,t), scale: lerp(a.scale,b.scale,t),
-        opacity: lerp(a.opacity,b.opacity,t), easing: a.easing }
-    }
-  }
-  return null
-}
 
 export default function TimelinePanel({ data, onFrameChange, onObjectSelect }) {
   const canvasRef = useRef(null)
