@@ -94,6 +94,24 @@ async def test_health(client):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["GET", "POST", "PUT", "DELETE"])
+async def test_cors_preflight_allows_project_methods(client, method):
+    """The projects API uses all four methods (PUT for updates), so a browser
+    on an allowed origin must be able to preflight each of them."""
+    resp = await client.options(
+        "/api/projects/some-id",
+        headers={
+            "Origin": "http://localhost:5173",
+            "Access-Control-Request-Method": method,
+            "Access-Control-Request-Headers": "Authorization, Content-Type",
+        },
+    )
+    assert resp.status_code == 200
+    assert method in resp.headers["access-control-allow-methods"]
+    assert resp.headers["access-control-allow-origin"] == "http://localhost:5173"
+
+
+@pytest.mark.asyncio
 async def test_register_valid(client):
     resp = await client.post(
         "/api/auth/register",
