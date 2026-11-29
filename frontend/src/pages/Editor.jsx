@@ -38,8 +38,8 @@ export default function Editor() {
     setIsLoading(true)
     try {
       const res = await getProject(pid)
-      const parsed = JSON.parse(res.data.keyframe_data)
-      setGenerationData(parsed)
+      // GET /api/projects/{id} already returns keyframe_data as an object
+      setGenerationData(res.data.keyframe_data)
       setProjectName(res.data.name)
       setSaveStatus('Saved')
     } catch { /* not found or unauthorized */ }
