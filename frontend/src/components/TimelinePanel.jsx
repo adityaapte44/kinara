@@ -49,7 +49,7 @@ export default function TimelinePanel({ data, onFrameChange, onObjectSelect }) {
       ctx.fillStyle = isMajor ? 'rgba(255,255,255,0.2)' : 'rgba(255,255,255,0.07)'
       ctx.fillRect(x, isMajor ? 8 : 12, 1, isMajor ? 8 : 4)
       if (isMajor && f > 0) {
-        ctx.fillStyle = '#2C2C2C'
+        ctx.fillStyle = '#6B6B6B' // --gray-500
         ctx.font = '9px "DM Mono", monospace'
         ctx.textAlign = 'center'
         ctx.fillText(f, x, 9)
