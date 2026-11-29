@@ -11,12 +11,13 @@ const RULER_H = 20
 const DOT_R = 5
 const END_PAD = 24 // room after the last frame for its dot, ring and ruler number
 
-export default function TimelinePanel({ data, onFrameChange, onObjectSelect }) {
+export default function TimelinePanel({ data, currentFrame, onFrameChange, onObjectSelect }) {
   const canvasRef = useRef(null)
   const containerRef = useRef(null)
   const dragging = useRef(false)
   const playing = useRef(false)
   const playRaf = useRef(null)
+  const frameRef = useRef(0)
   const [frame, setFrame] = useState(0)
   const [looping, setLooping] = useState(true)
   const [isPlaying, setIsPlaying] = useState(false)
@@ -147,9 +148,18 @@ export default function TimelinePanel({ data, onFrameChange, onObjectSelect }) {
   }
 
   function updateFrame(f) {
+    frameRef.current = f
     setFrame(f)
     onFrameChange?.(f)
   }
+
+  // Follow frame changes made outside the timeline (e.g. clicking a
+  // keyframe in the properties panel), including during playback.
+  useEffect(() => {
+    if (currentFrame == null || currentFrame === frameRef.current) return
+    frameRef.current = currentFrame
+    setFrame(currentFrame)
+  }, [currentFrame])
 
   function onMouseDown(e) {
     const rect = canvasRef.current.getBoundingClientRect()
@@ -212,7 +222,6 @@ export default function TimelinePanel({ data, onFrameChange, onObjectSelect }) {
     } else {
       playing.current = true
       setIsPlaying(true)
-      let f = frame
       const fps = 24
       let last = null
       function step(ts) {
@@ -220,11 +229,12 @@ export default function TimelinePanel({ data, onFrameChange, onObjectSelect }) {
         if (!last) last = ts
         const delta = ts - last
         if (delta >= 1000 / fps) {
-          f = f + 1
+          let f = frameRef.current + 1
           if (f > maxFrame) {
             if (looping) f = 0
             else { playing.current = false; setIsPlaying(false); return }
           }
+          frameRef.current = f
           setFrame(f)
           onFrameChange?.(f)
           last = ts

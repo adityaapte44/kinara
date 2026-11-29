@@ -149,6 +149,7 @@ export default function Editor() {
 
         <TimelinePanel
           data={generationData}
+          currentFrame={currentFrame}
           onFrameChange={setCurrentFrame}
           onObjectSelect={(obj) => setSelectedObject(obj?.name || null)}
         />
