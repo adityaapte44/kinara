@@ -35,7 +35,8 @@ export default function TimelinePanel({ data, onFrameChange, onObjectSelect }) {
     const trackW = (W - LABEL_W) * zoom
 
     ctx.clearRect(0, 0, W, canvas.height)
-    ctx.fillStyle = 'var(--black, #0A0A0A)'
+    // Canvas can't resolve CSS variables, so use the raw palette values
+    ctx.fillStyle = '#0A0A0A' // --black
     ctx.fillRect(0, 0, W, canvas.height)
 
     // Ruler
@@ -69,7 +70,7 @@ export default function TimelinePanel({ data, onFrameChange, onObjectSelect }) {
       ctx.fillRect(0, y + TRACK_H - 1, W, 1)
 
       // Label
-      ctx.fillStyle = selectedObj === obj.name ? 'var(--white, #F5F4F0)' : '#ADADAD'
+      ctx.fillStyle = selectedObj === obj.name ? '#F5F4F0' : '#ADADAD' // --white : --gray-300
       ctx.font = '12px "DM Mono", monospace'
       ctx.textAlign = 'right'
       ctx.fillText(obj.name, LABEL_W - 12, mid + 4)
