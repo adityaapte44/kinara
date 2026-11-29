@@ -8,8 +8,12 @@ Covers auth (register/login/refresh/logout, expired/malformed/unknown-user
 tokens), generate (validation, guest demo limit, auto-save), and the
 projects/export CRUD routes (ownership checks, all export formats).
 """
+import importlib.util
 import json
 import os
+import shutil
+import subprocess
+import sys
 from datetime import timedelta
 
 import pytest
@@ -750,6 +754,98 @@ async def test_export_blender(client, registered_user):
     assert resp.headers["content-type"].startswith("text/x-python")
     assert "import bpy" in resp.text
     assert 'obj_name = "ball"' in resp.text
+
+
+# Blender interpolation/easing each Kinara easing should produce
+BLENDER_EASING = {
+    "linear": ("LINEAR", "AUTO"),
+    "ease_in": ("SINE", "EASE_IN"),
+    "ease_out": ("SINE", "EASE_OUT"),
+    "ease_in_out": ("SINE", "EASE_IN_OUT"),
+    "spring": ("ELASTIC", "EASE_OUT"),
+    "bounce": ("BOUNCE", "EASE_OUT"),
+}
+
+
+def _blender_command(script_path):
+    """Command that runs a script with Blender's Python, or None if there is
+    no Blender here. Uses, in order: $BLENDER_PYTHON (a Python with the bpy
+    module, e.g. `pip install bpy`), bpy importable from this Python, or a
+    `blender` binary on PATH."""
+    if os.getenv("BLENDER_PYTHON"):
+        return [os.environ["BLENDER_PYTHON"], str(script_path)]
+    if importlib.util.find_spec("bpy") is not None:
+        return [sys.executable, str(script_path)]
+    blender = shutil.which("blender")
+    if blender:
+        return [blender, "--background", "--factory-startup",
+                "--python-exit-code", "1", "--python", str(script_path)]
+    return None
+
+
+def _run_blender_script(script, data, tmp_path):
+    """Run an exported script in Blender, then check every keyframe it made."""
+    expected = {
+        obj["name"]: {kf["frame"]: BLENDER_EASING[kf["easing"]] for kf in obj["keyframes"]}
+        for obj in data["objects"]
+    }
+    check = f"""
+
+# ---- test epilogue: verify what the script created ----
+EXPECTED = {expected!r}
+for name, keys in EXPECTED.items():
+    obj = bpy.data.objects[name]
+    curves = kinara_fcurves(obj)
+    assert len(curves) == 9, (name, len(curves))  # location, rotation, scale x 3
+    for fc in curves:
+        assert len(fc.keyframe_points) == len(keys), (name, fc.data_path)
+        for kp in fc.keyframe_points:
+            want = keys[int(kp.co[0])]
+            got = (kp.interpolation, kp.easing)
+            assert got == want, (name, fc.data_path, kp.co[0], got, want)
+            assert kp.handle_left_type == kp.handle_right_type == "AUTO_CLAMPED"
+print("KINARA_BLENDER_OK", bpy.app.version_string)
+"""
+    path = tmp_path / "kinara_export.py"
+    path.write_text(script + check)
+    cmd = _blender_command(path)
+    if cmd is None:
+        pytest.skip("Blender not available (set BLENDER_PYTHON or pip install bpy)")
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+    assert proc.returncode == 0 and "KINARA_BLENDER_OK" in proc.stdout, proc.stdout + proc.stderr
+
+
+@pytest.mark.asyncio
+async def test_export_blender_script_runs_in_blender(client, registered_user, tmp_path):
+    token = registered_user["access_token"]
+    project = await _create_project(client, token)
+
+    resp = await client.get(
+        f"/api/export/{project['id']}",
+        params={"format": "blender"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    _run_blender_script(resp.text, MOCK_KEYFRAME_DATA, tmp_path)
+
+
+def test_blender_script_every_easing_runs_in_blender(tmp_path):
+    from services.export_service import to_blender_script
+
+    keyframe = {"x": 0.0, "y": 0.0, "z": 0.0, "rotation_x": 0.0, "rotation_y": 0.0,
+                "rotation_z": 0.0, "scale": 1.0, "opacity": 1.0}
+    data = {
+        "scene": "every easing",
+        "objects": [
+            {"name": f"obj_{easing}", "keyframes": [
+                {**keyframe, "frame": 0, "easing": easing},
+                {**keyframe, "frame": 12, "y": 2.0, "rotation_z": 90.0, "scale": 1.5, "easing": easing},
+                {**keyframe, "frame": 24, "easing": "linear"},
+            ]}
+            for easing in BLENDER_EASING
+        ],
+    }
+    _run_blender_script(to_blender_script(data), data, tmp_path)
 
 
 @pytest.mark.asyncio

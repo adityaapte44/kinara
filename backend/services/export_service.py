@@ -57,15 +57,19 @@ def to_blender_script(data: dict) -> str:
     1. Sets scene frame range
     2. Creates or reuses objects by name
     3. Inserts keyframes for location, rotation_euler, and scale
-    4. Sets interpolation type based on the easing value
+    4. Sets interpolation and easing based on the easing value
     """
+    # Kinara easing -> (Keyframe.interpolation, Keyframe.easing).
+    # Handle types are always AUTO_CLAMPED; Blender only accepts
+    # FREE, ALIGNED, VECTOR, AUTO and AUTO_CLAMPED there. The frontend
+    # preview (frontend/src/lib/interpolate.js) uses the same curves.
     easing_map = {
-        "linear":      ("LINEAR",  "LINEAR"),
-        "ease_in":     ("SINE",    "AUTO_EASE_IN"),
-        "ease_out":    ("SINE",    "AUTO_EASE_OUT"),
-        "ease_in_out": ("SINE",    "AUTO"),
-        "spring":      ("ELASTIC", "AUTO"),
-        "bounce":      ("BOUNCE",  "AUTO"),
+        "linear":      ("LINEAR",  "AUTO"),
+        "ease_in":     ("SINE",    "EASE_IN"),
+        "ease_out":    ("SINE",    "EASE_OUT"),
+        "ease_in_out": ("SINE",    "EASE_IN_OUT"),
+        "spring":      ("ELASTIC", "EASE_OUT"),
+        "bounce":      ("BOUNCE",  "EASE_OUT"),
     }
 
     # Compute max frame across all objects
@@ -80,11 +84,42 @@ def to_blender_script(data: dict) -> str:
         '"""',
         "Kinara Export — Blender Python Script",
         "Run in Blender's Scripting workspace (Text Editor → Run Script).",
-        "Requires Blender 3.0+. Creates or updates objects named after",
-        "each animated object in your scene.",
+        "Requires Blender 3.0+ (tested with 4.2 LTS, 4.5 LTS and 5.0, which",
+        "use layered actions). Creates or updates objects named after each",
+        "animated object in your scene.",
         '"""',
         "import bpy",
         "from math import radians",
+        "",
+        "",
+        "def kinara_fcurves(obj):",
+        '    """F-curves of obj\'s action (layered actions in 4.4+, legacy before)."""',
+        "    anim = obj.animation_data",
+        "    if not anim or not anim.action:",
+        "        return []",
+        "    action = anim.action",
+        '    if hasattr(action, "layers"):',
+        '        slot = getattr(anim, "action_slot", None)',
+        "        curves = []",
+        "        for layer in action.layers:",
+        "            for strip in layer.strips:",
+        "                bag = strip.channelbag(slot) if slot else None",
+        "                if bag:",
+        "                    curves.extend(bag.fcurves)",
+        '        if curves or not hasattr(action, "fcurves"):',
+        "            return curves",
+        "    return list(action.fcurves)",
+        "",
+        "",
+        "def kinara_set_easing(obj, frame, interpolation, easing):",
+        "    for fcurve in kinara_fcurves(obj):",
+        "        for kfp in fcurve.keyframe_points:",
+        "            if kfp.co[0] == frame:",
+        "                kfp.interpolation = interpolation",
+        "                kfp.easing = easing",
+        '                kfp.handle_left_type = "AUTO_CLAMPED"',
+        '                kfp.handle_right_type = "AUTO_CLAMPED"',
+        "",
         "",
         f"bpy.context.scene.frame_start = 0",
         f"bpy.context.scene.frame_end = {max_frame}",
@@ -123,7 +158,7 @@ def to_blender_script(data: dict) -> str:
             rz = kf.get("rotation_z", 0.0)
             scale = kf.get("scale", 1.0)
             easing = kf.get("easing", "linear")
-            interp, handle = easing_map.get(easing, ("LINEAR", "AUTO"))
+            interp, blender_easing = easing_map.get(easing, ("LINEAR", "AUTO"))
 
             lines += [
                 f"bpy.context.scene.frame_set({frame})",
@@ -133,14 +168,7 @@ def to_blender_script(data: dict) -> str:
                 f'obj.keyframe_insert("location", frame={frame})',
                 f'obj.keyframe_insert("rotation_euler", frame={frame})',
                 f'obj.keyframe_insert("scale", frame={frame})',
-                "# Set interpolation",
-                "if obj.animation_data and obj.animation_data.action:",
-                "    for fcurve in obj.animation_data.action.fcurves:",
-                "        for kfp in fcurve.keyframe_points:",
-                f"            if kfp.co[0] == {frame}:",
-                f'                kfp.interpolation = "{interp}"',
-                f'                kfp.handle_right_type = "{handle}"',
-                f'                kfp.handle_left_type = "{handle}"',
+                f'kinara_set_easing(obj, {frame}, "{interp}", "{blender_easing}")',
                 "",
             ]
 
