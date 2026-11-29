@@ -82,7 +82,7 @@ export function interpolateAtFrame(keyframes, frame) {
   if (frame >= sorted[sorted.length - 1].frame) return sorted[sorted.length - 1]
   for (let i = 0; i < sorted.length - 1; i++) {
     const a = sorted[i], b = sorted[i + 1]
-    if (frame >= a.frame && frame <= b.frame) {
+    if (frame >= a.frame && frame < b.frame) {
       const t = frame - a.frame
       const d = b.frame - a.frame
       const out = { easing: a.easing }
