@@ -57,6 +57,7 @@ def to_blender_script(data: dict) -> str:
     1. Sets scene frame range
     2. Creates or reuses objects by name
     3. Inserts keyframes for location, rotation_euler, and scale
+       (converted from Kinara's Y-up axes to Blender's Z-up axes)
     4. Sets interpolation and easing based on the easing value
     """
     # Kinara easing -> (Keyframe.interpolation, Keyframe.easing).
@@ -160,10 +161,15 @@ def to_blender_script(data: dict) -> str:
             easing = kf.get("easing", "linear")
             interp, blender_easing = easing_map.get(easing, ("LINEAR", "AUTO"))
 
+            # Kinara is Y-up (y = vertical, z = depth toward the camera);
+            # Blender is Z-up, so (x, y, z) -> (x, -z, y), same for rotations.
+            neg_z = -z if z else 0.0
+            neg_rz = -rz if rz else 0.0
+
             lines += [
                 f"bpy.context.scene.frame_set({frame})",
-                f"obj.location = ({x}, {y}, {z})",
-                f"obj.rotation_euler = (radians({rx}), radians({ry}), radians({rz}))",
+                f"obj.location = ({x}, {neg_z}, {y})",
+                f"obj.rotation_euler = (radians({rx}), radians({neg_rz}), radians({ry}))",
                 f"obj.scale = ({scale}, {scale}, {scale})",
                 f'obj.keyframe_insert("location", frame={frame})',
                 f'obj.keyframe_insert("rotation_euler", frame={frame})',

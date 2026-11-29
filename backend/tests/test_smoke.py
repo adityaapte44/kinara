@@ -756,6 +756,20 @@ async def test_export_blender(client, registered_user):
     assert 'obj_name = "ball"' in resp.text
 
 
+
+def test_blender_script_converts_y_up_to_z_up():
+    """Kinara's y is vertical and z is depth; Blender's z is vertical."""
+    from services.export_service import to_blender_script
+
+    data = {"scene": "axes", "objects": [{"name": "ball", "keyframes": [
+        {"frame": 0, "x": 1.0, "y": 2.0, "z": 3.0, "rotation_x": 10.0, "rotation_y": 20.0,
+         "rotation_z": 30.0, "scale": 1.0, "opacity": 1.0, "easing": "linear"},
+    ]}]}
+    script = to_blender_script(data)
+    assert "obj.location = (1.0, -3.0, 2.0)" in script
+    assert "obj.rotation_euler = (radians(10.0), radians(-30.0), radians(20.0))" in script
+
+
 # Blender interpolation/easing each Kinara easing should produce
 BLENDER_EASING = {
     "linear": ("LINEAR", "AUTO"),
