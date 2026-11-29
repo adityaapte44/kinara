@@ -163,8 +163,8 @@ def to_blender_script(data: dict) -> str:
 
             # Kinara is Y-up (y = vertical, z = depth toward the camera);
             # Blender is Z-up, so (x, y, z) -> (x, -z, y), same for rotations.
-            neg_z = -z if z else 0.0
-            neg_rz = -rz if rz else 0.0
+            neg_z = -z if z else z  # avoid printing -0.0
+            neg_rz = -rz if rz else rz
 
             lines += [
                 f"bpy.context.scene.frame_set({frame})",

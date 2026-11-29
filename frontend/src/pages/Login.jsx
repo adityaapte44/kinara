@@ -90,7 +90,7 @@ export default function Login() {
       const { access_token, refresh_token } = res.data
       localStorage.setItem('kinara_refresh_token', refresh_token)
       const payload = JSON.parse(atob(access_token.split('.')[1]))
-      authLogin(access_token, { email: payload.sub, id: payload.user_id })
+      authLogin(access_token, { email: email.trim(), id: payload.sub })
       navigate('/dashboard')
     } catch (err) {
       const msg = err.response?.data?.detail || 'Invalid credentials.'

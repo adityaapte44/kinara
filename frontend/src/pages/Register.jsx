@@ -87,7 +87,7 @@ export default function Register() {
       const { access_token, refresh_token } = res.data
       localStorage.setItem('kinara_refresh_token', refresh_token)
       const payload = JSON.parse(atob(access_token.split('.')[1]))
-      authLogin(access_token, { email: payload.sub, id: payload.user_id, name: name.trim() })
+      authLogin(access_token, { email: email.trim(), id: payload.sub, name: name.trim() })
       navigate('/dashboard')
     } catch (err) {
       const detail = err.response?.data?.detail
