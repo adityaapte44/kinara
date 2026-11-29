@@ -77,7 +77,7 @@ export default function Editor() {
       const res = await saveProject({
         name,
         description: generationData.scene || '',
-        keyframe_data: JSON.stringify(generationData),
+        keyframe_data: generationData,
       })
       setProjectId(res.data.id)
       setProjectName(name)
