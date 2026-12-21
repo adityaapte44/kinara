@@ -1,4 +1,3 @@
-import { useEffect } from 'react'
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import useAuthStore from './store/authStore'
 import CursorEffect from './effects/CursorEffect'
@@ -7,6 +6,8 @@ import IntroLoader from './components/IntroLoader'
 import Landing from './pages/Landing'
 import Login from './pages/Login'
 import Register from './pages/Register'
+import ForgotPassword from './pages/ForgotPassword'
+import ResetPassword from './pages/ResetPassword'
 import Dashboard from './pages/Dashboard'
 import Editor from './pages/Editor'
 
@@ -23,6 +24,8 @@ function AppRoutes() {
         <Route path="/" element={<Landing />} />
         <Route path="/login" element={<Login />} />
         <Route path="/register" element={<Register />} />
+        <Route path="/forgot-password" element={<ForgotPassword />} />
+        <Route path="/reset-password" element={<ResetPassword />} />
         <Route
           path="/dashboard"
           element={
@@ -40,18 +43,13 @@ function AppRoutes() {
             </ProtectedRoute>
           }
         />
+        <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </>
   )
 }
 
 export default function App() {
-  const hydrate = useAuthStore((s) => s.hydrate)
-
-  useEffect(() => {
-    hydrate()
-  }, [hydrate])
-
   return (
     <BrowserRouter>
       <CursorEffect />

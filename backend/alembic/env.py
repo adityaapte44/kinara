@@ -24,8 +24,9 @@ from models import User, Project, RefreshToken  # noqa: E402, F401
 
 config = context.config
 
-# Override sqlalchemy.url from environment
-config.set_main_option("sqlalchemy.url", normalize_db_url(os.environ["DATABASE_URL"]))
+# Override sqlalchemy.url from environment (% is special in ini files, and
+# common in URL-encoded passwords)
+config.set_main_option("sqlalchemy.url", normalize_db_url(os.environ["DATABASE_URL"]).replace("%", "%%"))
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)

@@ -10,10 +10,17 @@ import io
 import json
 from typing import Any
 
+from services.keyframe_schema import normalize_animation
+
 
 def to_json(data: Any) -> str:
     """Return pretty-printed JSON of the full keyframe data object."""
     return json.dumps(data, indent=2)
+
+
+def _csv_text(value: str) -> str:
+    """Stop spreadsheets from running text cells as formulas."""
+    return f"'{value}" if value.startswith(("=", "+", "-", "@", "\t", "\r")) else value
 
 
 def to_csv(data: dict) -> str:
@@ -35,7 +42,7 @@ def to_csv(data: dict) -> str:
         name = obj.get("name", "object")
         for kf in obj.get("keyframes", []):
             writer.writerow({
-                "object_name": name,
+                "object_name": _csv_text(name),
                 "frame": kf.get("frame", 0),
                 "x": kf.get("x", 0.0),
                 "y": kf.get("y", 0.0),
@@ -59,7 +66,13 @@ def to_blender_script(data: dict) -> str:
     3. Inserts keyframes for location, rotation_euler, and scale
        (converted from Kinara's Y-up axes to Blender's Z-up axes)
     4. Sets interpolation and easing based on the easing value
+
+    The user runs this script, so nothing from `data` may reach it as code:
+    normalize_animation() guarantees numbers are numbers, and names are only
+    ever written as JSON string literals (which are valid Python literals).
     """
+    data = normalize_animation(data)
+
     # Kinara easing -> (Keyframe.interpolation, Keyframe.easing).
     # Handle types are always AUTO_CLAMPED; Blender only accepts
     # FREE, ALIGNED, VECTOR, AUTO and AUTO_CLAMPED there. The frontend
@@ -127,14 +140,21 @@ def to_blender_script(data: dict) -> str:
         "",
     ]
 
+    used_names = set()
     for obj in data.get("objects", []):
-        name = obj.get("name", "object")
-        safe_name = name.replace('"', '\\"')
+        # Two objects with one name would overwrite each other in Blender
+        base = name = obj.get("name", "object")
+        suffix = 2
+        while name in used_names:
+            name = f"{base}_{suffix}"
+            suffix += 1
+        used_names.add(name)
+        name_literal = json.dumps(name)
         keyframes = obj.get("keyframes", [])
 
         lines += [
-            f"# --- Object: {name} ---",
-            f'obj_name = "{safe_name}"',
+            f"# --- Object: {name_literal} ---",
+            f"obj_name = {name_literal}",
             "if obj_name in bpy.data.objects:",
             "    obj = bpy.data.objects[obj_name]",
             "else:",

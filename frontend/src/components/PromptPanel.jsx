@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { Link } from 'react-router-dom'
+import { errorMessage } from '../lib/errors'
 
 const LOADING_TEXTS = ['PARSING...', 'GENERATING...', 'EASING...']
 
@@ -19,6 +20,8 @@ export default function PromptPanel({
   saveStatus,
   demoGenerationsLeft,
   isGuest,
+  scene,
+  notice,
 }) {
   const [prompt, setPrompt] = useState('')
   const [refine, setRefine] = useState('')
@@ -28,6 +31,8 @@ export default function PromptPanel({
   const [editingName, setEditingName] = useState(false)
   const [nameDraft, setNameDraft] = useState(projectName || '')
   const intervalRef = useRef(null)
+  const isRefining = hasGeneration && refine.trim().length > 0
+  const canSubmit = isRefining || prompt.trim().length >= 3
 
   useEffect(() => { setNameDraft(projectName || '') }, [projectName])
 
@@ -53,17 +58,15 @@ export default function PromptPanel({
   async function handleSubmit(e) {
     e.preventDefault()
     setError('')
-    const trimmed = prompt.trim()
-    if (trimmed.length < 3) { setError('Prompt must be at least 3 characters.'); return }
+    if (!canSubmit) { setError('Prompt must be at least 3 characters.'); return }
+    // A reopened project has no prompt text, so refine from its scene description
+    const typed = prompt.trim()
+    const trimmed = typed.length >= 3 ? typed : `Animation: ${scene || 'untitled'}`.slice(0, 2000)
     try {
-      await onGenerate(trimmed, hasGeneration && refine.trim() ? refine.trim() : null)
+      await onGenerate(trimmed, isRefining ? refine.trim() : null)
       setRefine('')
     } catch (err) {
-      if (err.code === 'ECONNABORTED' || err.message?.includes('timeout')) {
-        setError('Request timed out. Try a shorter description.')
-      } else {
-        setError(err.response?.data?.detail || err.response?.data?.message || 'Generation failed.')
-      }
+      setError(errorMessage(err, 'Generation failed.'))
     }
   }
 
@@ -102,6 +105,7 @@ export default function PromptPanel({
           <input
             autoFocus
             value={nameDraft}
+            maxLength={100}
             onChange={e => setNameDraft(e.target.value)}
             onBlur={() => {
               setEditingName(false)
@@ -155,6 +159,7 @@ export default function PromptPanel({
               value={prompt}
               onChange={e => setPrompt(e.target.value)}
               disabled={isLoading}
+              maxLength={2000}
               placeholder="Describe what should move..."
               rows={5}
               style={{
@@ -193,6 +198,7 @@ export default function PromptPanel({
                 value={refine}
                 onChange={e => setRefine(e.target.value)}
                 disabled={isLoading}
+                maxLength={500}
                 placeholder="Make it faster, add a spin..."
                 rows={3}
                 style={{
@@ -262,9 +268,9 @@ export default function PromptPanel({
           </div>
 
           {/* Error */}
-          {error && (
+          {(error || notice) && (
             <p style={{ fontFamily: "'DM Mono', monospace", fontSize: '11px', color: '#FF6B6B', lineHeight: 1.4 }}>
-              {error}
+              {error || notice}
             </p>
           )}
         </div>
@@ -273,7 +279,7 @@ export default function PromptPanel({
         <div style={{ flexShrink: 0, borderTop: '1px solid rgba(255,255,255,0.08)' }}>
           <button
             type="submit"
-            disabled={isLoading || prompt.trim().length < 3}
+            disabled={isLoading || !canSubmit}
             style={{
               width: '100%',
               height: '56px',
@@ -282,16 +288,16 @@ export default function PromptPanel({
               letterSpacing: '0.1em',
               textTransform: 'uppercase',
               color: isLoading ? 'var(--gray-300)' : 'var(--black)',
-              background: isLoading ? 'var(--gray-700)' : (prompt.trim().length < 3 ? 'var(--gray-700)' : 'var(--accent)'),
+              background: isLoading ? 'var(--gray-700)' : (canSubmit ? 'var(--accent)' : 'var(--gray-700)'),
               border: 'none',
-              opacity: prompt.trim().length < 3 && !isLoading ? 0.4 : 1,
+              opacity: canSubmit || isLoading ? 1 : 0.4,
               transition: 'background 200ms, opacity 200ms',
-              cursor: isLoading || prompt.trim().length < 3 ? 'not-allowed' : 'default',
+              cursor: isLoading || !canSubmit ? 'not-allowed' : 'default',
             }}
           >
             {isLoading
               ? LOADING_TEXTS[loadingTextIdx]
-              : hasGeneration ? 'Refine →' : 'Generate →'
+              : isRefining ? 'Refine →' : 'Generate →'
             }
           </button>
 

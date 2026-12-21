@@ -8,10 +8,10 @@ Deletes are soft: the row is marked deleted=True, not removed.
 """
 import json
 import logging
-from typing import Optional
+from typing import Annotated, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,22 +20,26 @@ from limiter import limiter
 from models.project import Project
 from models.user import User
 from routes.auth import get_current_user
+from services.keyframe_schema import AnimationData
 
 logger = logging.getLogger("kinara.projects")
 
 router = APIRouter(prefix="/projects", tags=["projects"])
 
 
+ProjectName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+
+
 class ProjectCreate(BaseModel):
-    name: str = Field(..., min_length=1, max_length=100)
+    name: ProjectName
     description: Optional[str] = Field("", max_length=500)
-    keyframe_data: dict
+    keyframe_data: AnimationData
 
 
 class ProjectUpdate(BaseModel):
-    name: Optional[str] = Field(None, min_length=1, max_length=100)
+    name: Optional[ProjectName] = None
     description: Optional[str] = Field(None, max_length=500)
-    keyframe_data: Optional[dict] = None
+    keyframe_data: Optional[AnimationData] = None
 
 
 class ProjectSummary(BaseModel):
@@ -50,6 +54,18 @@ class ProjectSummary(BaseModel):
 def _assert_ownership(project: Optional[Project], user_id: str):
     if not project or project.deleted or project.user_id != user_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
+
+
+def _count_keyframes(project: Project) -> dict:
+    """Totals for the project list, without sending all the keyframes."""
+    try:
+        objects = json.loads(project.keyframe_data or "{}").get("objects", [])
+        return {
+            "object_count": len(objects),
+            "keyframe_count": sum(len(o["keyframes"]) for o in objects),
+        }
+    except (AttributeError, KeyError, TypeError, ValueError):  # saved before data was validated
+        return {"object_count": 0, "keyframe_count": 0}
 
 
 @router.get("")
@@ -71,6 +87,7 @@ async def list_projects(
             "name": p.name,
             "description": p.description,
             "created_at": p.created_at.isoformat(),
+            **_count_keyframes(p),
         }
         for p in projects
     ]
@@ -86,9 +103,9 @@ async def create_project(
 ):
     project = Project(
         user_id=user.id,
-        name=body.name.strip(),
+        name=body.name,
         description=(body.description or "").strip(),
-        keyframe_data=json.dumps(body.keyframe_data),
+        keyframe_data=body.keyframe_data.model_dump_json(),
     )
     db.add(project)
     await db.commit()
@@ -136,11 +153,11 @@ async def update_project(
     _assert_ownership(project, user.id)
 
     if body.name is not None:
-        project.name = body.name.strip()
+        project.name = body.name
     if body.description is not None:
         project.description = body.description.strip()
     if body.keyframe_data is not None:
-        project.keyframe_data = json.dumps(body.keyframe_data)
+        project.keyframe_data = body.keyframe_data.model_dump_json()
 
     await db.commit()
     await db.refresh(project)

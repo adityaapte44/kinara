@@ -15,6 +15,7 @@ JWT:
 
 bcrypt cost factor: 12
 """
+import asyncio
 import hashlib
 import logging
 import os
@@ -27,12 +28,12 @@ import bcrypt as _bcrypt
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from jose import jwt
 from pydantic import BaseModel, EmailStr, field_validator
-from slowapi.util import get_remote_address
-from sqlalchemy import select
+from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database import get_db, utcnow
-from limiter import limiter
+from limiter import client_ip, limiter
 from models.password_reset_token import PasswordResetToken
 from models.refresh_token import RefreshToken
 from models.user import User, UserResponse
@@ -62,6 +63,8 @@ def _validate_password_strength(v: str) -> str:
         raise ValueError("Password must be at least 8 characters")
     if len(v) > 128:
         raise ValueError("Password must be at most 128 characters")
+    if len(v.encode("utf-8", "replace")) > 72:  # bcrypt's limit; it rejects anything longer
+        raise ValueError("Password is too long (at most 72 bytes)")
     if not re.search(r"[A-Z]", v):
         raise ValueError("Password must contain at least one uppercase letter")
     if not re.search(r"[a-z]", v):
@@ -70,6 +73,9 @@ def _validate_password_strength(v: str) -> str:
         raise ValueError("Password must contain at least one digit")
     return v
 
+
+# Checked when the email is unknown, so both cases take equally long
+_DUMMY_HASH = _hash_password("dummy")
 
 ACCESS_TOKEN_EXPIRE_MINUTES = 15
 REFRESH_TOKEN_EXPIRE_DAYS = 7
@@ -89,6 +95,14 @@ def _create_access_token(user_id: str) -> str:
         os.environ["SECRET_KEY"],
         algorithm="HS256",
     )
+
+
+async def _find_user(email: str, db: AsyncSession) -> User | None:
+    """Emails are stored lowercase; lower() also finds accounts from before that."""
+    result = await db.execute(
+        select(User).where(func.lower(User.email) == email).order_by(User.created_at)
+    )
+    return result.scalars().first()
 
 
 async def _create_refresh_token(user_id: str, db: AsyncSession) -> str:
@@ -136,10 +150,10 @@ class RegisterRequest(BaseModel):
 
     @field_validator("email", mode="before")
     @classmethod
-    def strip_email(cls, v):
-        return v.strip() if isinstance(v, str) else v
+    def normalize_email(cls, v):
+        return v.strip().lower() if isinstance(v, str) else v
 
-    @field_validator("name", mode="before")
+    @field_validator("name")
     @classmethod
     def validate_name(cls, v):
         v = v.strip()
@@ -149,7 +163,7 @@ class RegisterRequest(BaseModel):
             raise ValueError("Name contains invalid characters")
         return v
 
-    @field_validator("password", mode="before")
+    @field_validator("password")
     @classmethod
     def validate_password(cls, v):
         return _validate_password_strength(v)
@@ -159,10 +173,15 @@ class LoginRequest(BaseModel):
     email: EmailStr
     password: str
 
-    @field_validator("email", "password", mode="before")
+    @field_validator("email", mode="before")
     @classmethod
-    def strip_fields(cls, v):
-        return v.strip() if isinstance(v, str) else v
+    def normalize_email(cls, v):
+        return v.strip().lower() if isinstance(v, str) else v
+
+    @field_validator("password")
+    @classmethod
+    def strip_password(cls, v):
+        return v.strip()
 
 
 class RefreshRequest(BaseModel):
@@ -178,15 +197,15 @@ class ForgotPasswordRequest(BaseModel):
 
     @field_validator("email", mode="before")
     @classmethod
-    def strip_email(cls, v):
-        return v.strip() if isinstance(v, str) else v
+    def normalize_email(cls, v):
+        return v.strip().lower() if isinstance(v, str) else v
 
 
 class ResetPasswordRequest(BaseModel):
     token: str
     new_password: str
 
-    @field_validator("new_password", mode="before")
+    @field_validator("new_password")
     @classmethod
     def validate_new_password(cls, v):
         return _validate_password_strength(v)
@@ -201,14 +220,18 @@ async def register(
     body: RegisterRequest,
     db: AsyncSession = Depends(get_db),
 ):
-    existing = await db.execute(select(User).where(User.email == body.email))
-    if existing.scalar_one_or_none():
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email already registered")
+    already_registered = HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email already registered")
+    if await _find_user(body.email, db):
+        raise already_registered
 
-    hashed = _hash_password(body.password)
+    hashed = await asyncio.to_thread(_hash_password, body.password)
     user = User(email=body.email, hashed_password=hashed, name=body.name)
     db.add(user)
-    await db.flush()
+    try:
+        await db.flush()
+    except IntegrityError:  # registered by another request in the meantime
+        await db.rollback()
+        raise already_registered
 
     access = _create_access_token(user.id)
     refresh = await _create_refresh_token(user.id, db)
@@ -223,14 +246,12 @@ async def login(
     body: LoginRequest,
     db: AsyncSession = Depends(get_db),
 ):
-    ip = get_remote_address(request)
-    result = await db.execute(select(User).where(User.email == body.email))
-    user = result.scalar_one_or_none()
+    ip = client_ip(request)
+    user = await _find_user(body.email, db)
 
     # Constant-time check: always verify even on missing user to prevent timing attacks
-    dummy_hash = _bcrypt.hashpw(b"dummy", _bcrypt.gensalt(rounds=4)).decode()
-    candidate_hash = user.hashed_password if user else dummy_hash
-    valid = _verify_password(body.password, candidate_hash)
+    candidate_hash = user.hashed_password if user else _DUMMY_HASH
+    valid = await asyncio.to_thread(_verify_password, body.password, candidate_hash)
 
     if not user or not valid:
         logger.warning("Failed login for %s from %s", body.email, ip)
@@ -285,8 +306,7 @@ async def forgot_password(
     """Always returns the same generic message regardless of whether the
     email is registered, so this endpoint can't be used to enumerate
     accounts."""
-    result = await db.execute(select(User).where(User.email == body.email))
-    user = result.scalar_one_or_none()
+    user = await _find_user(body.email, db)
 
     if user:
         raw = str(uuid.uuid4()) + secrets.token_hex(32)
@@ -295,10 +315,11 @@ async def forgot_password(
         db.add(PasswordResetToken(token_hash=token_hash, user_id=user.id, expires_at=expires_at))
         await db.commit()
 
-        frontend_url = os.environ.get("FRONTEND_URL", "http://localhost:5173")
+        frontend_url = os.environ.get("FRONTEND_URL", "http://localhost:5173").rstrip("/")
         reset_link = f"{frontend_url}/reset-password?token={raw}"
         try:
-            send_email(
+            await asyncio.to_thread(
+                send_email,
                 to=user.email,
                 subject="Reset your Kinara password",
                 text_body=(
@@ -337,8 +358,11 @@ async def reset_password(
     if not user:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired reset token")
 
-    user.hashed_password = _hash_password(body.new_password)
-    reset_token.used = True
+    user.hashed_password = await asyncio.to_thread(_hash_password, body.new_password)
+    # Use up this link and any other outstanding ones
+    await db.execute(
+        update(PasswordResetToken).where(PasswordResetToken.user_id == user.id).values(used=True)
+    )
 
     # Resetting the password invalidates every existing session.
     existing_refresh = await db.execute(
