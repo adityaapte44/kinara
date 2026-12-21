@@ -3,6 +3,7 @@ services/email_service.py — Outbound transactional email via SMTP.
 
 send_email(to, subject, text_body):
   - If SMTP_HOST is not configured, logs the message instead of sending it
+    (in production only the fact that it wasn't sent, as emails hold reset links)
     (mirrors the mock fallback in services/claude_service.py for local dev
     without real credentials).
   - Otherwise connects over SMTP with STARTTLS (unless SMTP_USE_TLS=false)
@@ -25,6 +26,9 @@ def _smtp_configured() -> bool:
 
 def send_email(to: str, subject: str, text_body: str) -> None:
     if not _smtp_configured():
+        if os.environ.get("ENV") == "production":
+            logger.error("SMTP not configured — email %r was not sent", subject)
+            return
         logger.warning(
             "SMTP not configured — logging email instead of sending.\nTo: %s\nSubject: %s\n%s",
             to, subject, text_body,

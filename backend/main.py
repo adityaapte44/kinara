@@ -8,7 +8,7 @@ Responsibilities:
 - slowapi rate limiter
 - All router includes under /api prefix
 - Health check endpoint
-- Global exception handler (generic in prod, detailed in dev)
+- Unhandled errors as JSON (generic in prod, detailed in dev)
 """
 import logging
 import os
@@ -17,6 +17,8 @@ from contextlib import asynccontextmanager
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from slowapi import _rate_limit_exceeded_handler
@@ -47,6 +49,36 @@ app = FastAPI(title="Kinara API", lifespan=lifespan)
 # ---------- Rate limiter ----------
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+# ---------- Errors and body size ----------
+MAX_BODY_BYTES = 2_000_000
+
+
+# Middleware added first runs innermost. These responses have to pass through
+# CORSMiddleware, or browsers report them as network errors.
+@app.middleware("http")
+async def handle_unexpected(request: Request, call_next):
+    length = request.headers.get("content-length", "")
+    if length.isdigit() and int(length) > MAX_BODY_BYTES:
+        return JSONResponse(status_code=413, content={"detail": "Request is too large"})
+    try:
+        return await call_next(request)
+    except Exception as exc:
+        logger.error("Unhandled exception: %s\n%s", exc, traceback.format_exc())
+        if os.getenv("ENV") == "production":
+            return JSONResponse(status_code=500, content={"detail": "Internal server error"})
+        return JSONResponse(
+            status_code=500,
+            content={"detail": str(exc), "traceback": traceback.format_exc()},
+        )
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, exc: RequestValidationError):
+    # Leave out `input`: it echoes passwords back, and NaN in it can't be sent as JSON
+    errors = [{k: e[k] for k in ("type", "loc", "msg")} for e in exc.errors()]
+    return JSONResponse(status_code=422, content={"detail": jsonable_encoder(errors)})
+
 
 # ---------- CORS ----------
 raw_origins = os.getenv("ALLOWED_ORIGINS", "http://localhost:5173")
@@ -81,15 +113,3 @@ app.include_router(export_router, prefix="/api")
 @app.get("/health")
 async def health():
     return {"status": "ok", "service": "kinara-api"}
-
-
-# ---------- Global exception handler ----------
-@app.exception_handler(Exception)
-async def global_exception_handler(request: Request, exc: Exception):
-    logger.error("Unhandled exception: %s\n%s", exc, traceback.format_exc())
-    if os.getenv("ENV") == "production":
-        return JSONResponse(status_code=500, content={"detail": "Internal server error"})
-    return JSONResponse(
-        status_code=500,
-        content={"detail": str(exc), "traceback": traceback.format_exc()},
-    )

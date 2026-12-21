@@ -15,36 +15,36 @@ Auto-save:
 """
 import json
 import logging
-import os
 import uuid
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from jose import jwt
 from pydantic import BaseModel, Field, field_validator
-from slowapi.util import get_remote_address
-from sqlalchemy import select
+from sqlalchemy import update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database import get_db
-from limiter import limiter
+from limiter import client_ip, limiter
 from models.guest_usage import GuestUsage
 from models.project import Project
 from models.user import User
 from routes.auth import get_current_user
 from services.claude_service import generate_keyframes
+from services.keyframe_schema import AnimationData
 
 logger = logging.getLogger("kinara.generate")
 
 router = APIRouter(tags=["generate"])
 
 GUEST_LIMIT = 2
+MAX_PREVIOUS_DATA_CHARS = 100_000  # it's sent to Claude, so size is cost
 
 
 class GenerateRequest(BaseModel):
     prompt: str = Field(..., min_length=3, max_length=2000)
     refine: Optional[str] = Field(None, max_length=500)
-    previous_data: Optional[dict] = None
+    previous_data: Optional[AnimationData] = None
     project_name: Optional[str] = Field(None, max_length=100)
 
     @field_validator("prompt", mode="before")
@@ -52,23 +52,46 @@ class GenerateRequest(BaseModel):
     def strip_prompt(cls, v):
         return v.strip() if isinstance(v, str) else v
 
+    @field_validator("previous_data")
+    @classmethod
+    def limit_previous_data(cls, v):
+        if v and len(v.model_dump_json()) > MAX_PREVIOUS_DATA_CHARS:
+            raise ValueError("This animation is too large to refine")
+        return v
+
     @field_validator("project_name", mode="before")
     @classmethod
     def strip_project_name(cls, v):
         return v.strip() if isinstance(v, str) else v
 
 
-def _get_optional_user(request: Request) -> Optional[User]:
-    """Try to decode JWT from Authorization header; return None if absent/invalid."""
-    auth_header = request.headers.get("Authorization", "")
-    if not auth_header.startswith("Bearer "):
-        return None
-    token = auth_header[7:]
-    try:
-        jwt.decode(token, os.environ["SECRET_KEY"], algorithms=["HS256"])
-        return True  # Valid token exists; actual user fetched only if needed
-    except Exception:
-        return None
+async def _claim_guest_generation(ip: str, db: AsyncSession) -> bool:
+    """Count one generation for this IP, or return False if none are left.
+    The check and the increment are one statement, so parallel requests
+    can't slip past the limit."""
+    claim = (
+        update(GuestUsage)
+        .where(GuestUsage.ip == ip, GuestUsage.count < GUEST_LIMIT)
+        .values(count=GuestUsage.count + 1)
+    )
+    claimed = (await db.execute(claim)).rowcount > 0
+    if not claimed:
+        try:
+            db.add(GuestUsage(ip=ip, count=1))
+            await db.commit()
+            return True
+        except IntegrityError:  # the IP has a row: at the limit, or just added by a parallel request
+            await db.rollback()
+            claimed = (await db.execute(claim)).rowcount > 0
+    await db.commit()
+    return claimed
+
+
+async def _refund_guest_generation(ip: str, db: AsyncSession) -> None:
+    await db.execute(
+        update(GuestUsage).where(GuestUsage.ip == ip, GuestUsage.count > 0).values(count=GuestUsage.count - 1)
+    )
+    await db.commit()
 
 
 @router.post("/generate")
@@ -78,23 +101,17 @@ async def generate(
     body: GenerateRequest,
     db: AsyncSession = Depends(get_db),
 ):
-    ip = get_remote_address(request)
+    ip = client_ip(request)
 
-    # Try to get authenticated user (optional)
-    auth_header = request.headers.get("Authorization", "")
+    # No token means guest. A bad or expired one is a 401, so the client renews
+    # it instead of a signed-in user silently using up the guest limit.
     user: Optional[User] = None
-    if auth_header.startswith("Bearer "):
-        try:
-            user = await get_current_user(request, db)
-        except HTTPException:
-            user = None
+    if request.headers.get("Authorization", "").startswith("Bearer "):
+        user = await get_current_user(request, db)
 
     # Demo mode enforcement for guests
     if user is None:
-        result = await db.execute(select(GuestUsage).where(GuestUsage.ip == ip))
-        usage = result.scalar_one_or_none()
-        count = usage.count if usage else 0
-        if count >= GUEST_LIMIT:
+        if not await _claim_guest_generation(ip, db):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail={
@@ -102,20 +119,20 @@ async def generate(
                     "message": "Sign up free to continue using Kinara",
                 },
             )
-        if usage:
-            usage.count = count + 1
-        else:
-            db.add(GuestUsage(ip=ip, count=1))
-        await db.commit()
 
     user_id = user.id if user else "guest"
     logger.info("Generate called by user=%s, prompt_len=%d", user_id, len(body.prompt))
 
-    data = await generate_keyframes(
-        prompt=body.prompt,
-        refine=body.refine,
-        previous_data=body.previous_data,
-    )
+    try:
+        data = await generate_keyframes(
+            prompt=body.prompt,
+            refine=body.refine,
+            previous_data=body.previous_data.model_dump() if body.previous_data else None,
+        )
+    except Exception:
+        if user is None:
+            await _refund_guest_generation(ip, db)
+        raise
 
     generation_id = str(uuid.uuid4())
     saved = False

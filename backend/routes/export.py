@@ -22,6 +22,7 @@ from models.project import Project
 from models.user import User
 from routes.auth import get_current_user
 from services.export_service import to_blender_script, to_csv, to_json
+from services.keyframe_schema import normalize_animation
 
 logger = logging.getLogger("kinara.export")
 
@@ -31,8 +32,9 @@ VALID_FORMATS = {"json", "csv", "blender"}
 
 
 def _safe_filename(name: str) -> str:
-    """Strip unsafe characters for use in Content-Disposition headers."""
-    return re.sub(r"[^\w\-.]", "_", name)[:50]
+    """Strip unsafe characters for use in Content-Disposition headers
+    (which must be latin-1, so non-ASCII letters go too)."""
+    return re.sub(r"[^\w\-.]", "_", name, flags=re.ASCII)[:50]
 
 
 @router.get("/{project_id}")
@@ -59,7 +61,11 @@ async def export_project(
     if not project.keyframe_data:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Project has no keyframe data")
 
-    data = json.loads(project.keyframe_data)
+    try:
+        data = normalize_animation(json.loads(project.keyframe_data))
+    except ValueError:
+        # Rows saved before keyframe data was validated on the way in
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Project keyframe data is not valid")
     safe_name = _safe_filename(project.name)
 
     if format == "json":
