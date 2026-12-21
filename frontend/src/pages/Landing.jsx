@@ -472,7 +472,7 @@ export default function Landing() {
         <div style={{ display: 'flex', gap: '24px' }}>
           {[
             { label: 'Docs', action: () => document.getElementById('how-it-works')?.scrollIntoView({ behavior: 'smooth' }) },
-            { label: 'GitHub', action: () => window.open('https://github.com', '_blank') },
+            { label: 'GitHub', action: () => window.open('https://github.com/adityaapte44/kinara', '_blank', 'noopener') },
             { label: 'Terms', action: () => document.getElementById('how-it-works')?.scrollIntoView({ behavior: 'smooth' }) },
           ].map(({ label, action }) => (
             <button key={label} onClick={action} style={{

@@ -27,6 +27,9 @@ export default function TimelinePanel({ data, currentFrame, onFrameChange, onObj
 
   const objects = data?.objects || []
   const maxFrame = Math.max(1, ...objects.flatMap(o => o.keyframes.map(k => k.frame)))
+  // The playback loop outlives renders, so it reads the latest values from here
+  const playback = useRef({})
+  playback.current = { looping, maxFrame, onFrameChange }
   const canvasH = RULER_H + objects.length * TRACK_H + 1
 
   const draw = useCallback((currentFrame) => {
@@ -229,22 +232,24 @@ export default function TimelinePanel({ data, currentFrame, onFrameChange, onObj
     } else {
       playing.current = true
       setIsPlaying(true)
-      const fps = 24
+      if (!looping && frameRef.current >= maxFrame) updateFrame(0)
+      const frameMs = 1000 / 24
       let last = null
       function step(ts) {
         if (!playing.current) return
         if (!last) last = ts
-        const delta = ts - last
-        if (delta >= 1000 / fps) {
-          let f = frameRef.current + 1
-          if (f > maxFrame) {
-            if (looping) f = 0
-            else { playing.current = false; setIsPlaying(false); return }
-          }
+        const elapsed = Math.floor((ts - last) / frameMs)
+        if (elapsed > 0) {
+          // Keep the remainder, so playback holds 24 fps at any refresh rate
+          last += elapsed * frameMs
+          const { looping, maxFrame, onFrameChange } = playback.current
+          let f = frameRef.current + elapsed
+          const ended = f > maxFrame
+          if (ended) f = looping ? f % (maxFrame + 1) : maxFrame
           frameRef.current = f
           setFrame(f)
           onFrameChange?.(f)
-          last = ts
+          if (ended && !looping) { playing.current = false; setIsPlaying(false); return }
         }
         playRaf.current = requestAnimationFrame(step)
       }
@@ -293,6 +298,7 @@ export default function TimelinePanel({ data, currentFrame, onFrameChange, onObj
             ref={canvasRef}
             onMouseDown={onMouseDown}
             onMouseMove={onMouseMove}
+            onMouseLeave={() => setTooltip(null)}
             style={{ display: 'block' }}
           />
         )}

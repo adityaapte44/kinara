@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { exportProject } from '../api/client'
 import useAuthStore from '../store/authStore'
 import { interpolateAtFrame } from '../lib/interpolate'
+import { errorMessage } from '../lib/errors'
 
 const EASING_COLORS = {
   linear: '#6B6B6B', ease_in: '#378ADD', ease_out: '#639922',
@@ -33,7 +34,7 @@ function PropRow({ label, value }) {
   )
 }
 
-export default function PropertiesPanel({ data, currentFrame, selectedObject, projectId, projectName, onSave, onFrameJump }) {
+export default function PropertiesPanel({ data, currentFrame, selectedObject, projectId, projectName, hasUnsavedChanges, onSave, onFrameJump }) {
   const navigate = useNavigate()
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated)
   const [activeTab, setActiveTab] = useState('PROPERTIES')
@@ -50,14 +51,31 @@ export default function PropertiesPanel({ data, currentFrame, selectedObject, pr
   const totalKeyframes = data?.objects?.reduce((s, o) => s + o.keyframes.length, 0) || 0
 
   async function handleExport(format) {
-    if (!projectId) { setDownloadMsg('Save first'); setTimeout(() => setDownloadMsg(''), 2000); return }
+    // Exports come from the saved copy, so it has to match what's on screen
+    if (!projectId || hasUnsavedChanges) { setDownloadMsg('Save first'); setTimeout(() => setDownloadMsg(''), 2000); return }
+    setDownloadMsg('')
     setDownloading(format)
     try {
       const res = await exportProject(projectId, format)
       const ext = { json: 'json', csv: 'csv', blender: 'py' }[format]
       downloadBlob(res.data, `kinara_${projectName || 'export'}.${ext}`)
-    } catch { /* silent */ } finally {
+    } catch (err) {
+      // The error body is a Blob here (responseType), so only the status is usable
+      setDownloadMsg(errorMessage(err, 'Export failed. Try again.'))
+    } finally {
       setDownloading('')
+    }
+  }
+
+  async function handleSaveChanges() {
+    setSaveError('')
+    setSaving(true)
+    try {
+      await onSave(projectName)
+    } catch (err) {
+      setSaveError(err.message)
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -213,6 +231,27 @@ export default function PropertiesPanel({ data, currentFrame, selectedObject, pr
               )
             })}
 
+            {projectId && data && hasUnsavedChanges && (
+              <div style={{ padding: '16px 20px' }}>
+                <button
+                  data-hover
+                  onClick={handleSaveChanges}
+                  disabled={saving}
+                  style={{
+                    fontFamily: "'DM Mono', monospace",
+                    fontSize: '11px',
+                    color: 'var(--accent)',
+                    background: 'transparent',
+                    border: '1px solid var(--accent)',
+                    padding: '8px 16px',
+                  }}
+                >
+                  {saving ? 'Saving...' : 'Save changes'}
+                </button>
+                {saveError && <p style={{ marginTop: '12px', fontFamily: "'DM Mono', monospace", fontSize: '11px', color: '#FF6B6B' }}>{saveError}</p>}
+              </div>
+            )}
+
             {!projectId && (
               <div style={{ padding: '16px 20px' }}>
                 <p style={{ fontFamily: "'DM Mono', monospace", fontSize: '11px', color: '#2C2C2C', marginBottom: '12px' }}>
@@ -220,7 +259,7 @@ export default function PropertiesPanel({ data, currentFrame, selectedObject, pr
                 </p>
                 <button
                   data-hover
-                  onClick={() => isAuthenticated ? (setSaveName(''), setSaveModal(true)) : navigate('/register')}
+                  onClick={() => isAuthenticated ? (setSaveName(projectName || ''), setSaveModal(true)) : navigate('/register')}
                   style={{
                     fontFamily: "'DM Mono', monospace",
                     fontSize: '11px',
@@ -282,6 +321,9 @@ export default function PropertiesPanel({ data, currentFrame, selectedObject, pr
                   onChange={e => setSaveName(e.target.value)}
                   placeholder="Project name"
                   required
+                  maxLength={100}
+                  pattern=".*\S.*"
+                  title="Enter a name"
                   style={{ fontFamily: "'DM Mono', monospace", fontSize: '14px', color: 'var(--white)', background: 'transparent', border: 'none', outline: 'none', width: '100%' }}
                 />
               </div>

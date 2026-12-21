@@ -1,7 +1,8 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useParams, useSearchParams, Link, useNavigate } from 'react-router-dom'
-import { generate, getProject, saveProject } from '../api/client'
+import { generate, getProject, saveProject, updateProject } from '../api/client'
 import useAuthStore from '../store/authStore'
+import { errorMessage } from '../lib/errors'
 import PromptPanel from '../components/PromptPanel'
 import TimelinePanel from '../components/TimelinePanel'
 import PropertiesPanel from '../components/PropertiesPanel'
@@ -21,6 +22,8 @@ export default function Editor() {
   const [selectedObject, setSelectedObject] = useState(null)
   const [demoLimitModal, setDemoLimitModal] = useState(false)
   const [demoLeft, setDemoLeft] = useState(2)
+  const [notice, setNotice] = useState('') // errors not tied to the prompt form
+  const autoSubmitted = useRef(false)
 
   useEffect(() => {
     if (id) loadProject(id)
@@ -29,9 +32,11 @@ export default function Editor() {
   // Auto-submit from URL param
   useEffect(() => {
     const pre = searchParams.get('prompt')
-    if (pre && !id) {
-      handleGenerate(pre, null)
-    }
+    if (!pre || id || autoSubmitted.current) return
+    autoSubmitted.current = true
+    // Drop the param so a reload doesn't generate (and use up a demo) again
+    navigate('/editor', { replace: true })
+    handleGenerate(pre, null).catch(err => setNotice(errorMessage(err, 'Generation failed.')))
   }, [])
 
   async function loadProject(pid) {
@@ -42,13 +47,17 @@ export default function Editor() {
       setGenerationData(res.data.keyframe_data)
       setProjectName(res.data.name)
       setSaveStatus('Saved')
-    } catch { /* not found or unauthorized */ }
+    } catch (err) {
+      // Forget the id, so anything generated here can be saved as a new project
+      setProjectId(null)
+      setNotice(errorMessage(err, 'Could not load this project.'))
+    }
     finally { setIsLoading(false) }
   }
 
   async function handleGenerate(prompt, refine) {
     setIsLoading(true)
-    setSaveStatus('Unsaved changes')
+    setNotice('')
     try {
       const res = await generate(
         prompt,
@@ -56,11 +65,14 @@ export default function Editor() {
         refine && generationData ? generationData : undefined,
         undefined,
       )
-      setGenerationData(res.data)
+      const { scene, objects } = res.data
+      setGenerationData({ scene, objects })
+      setSaveStatus('Unsaved changes')
       setCurrentFrame(0)
       setDemoLeft(l => Math.max(0, l - 1))
     } catch (err) {
-      if (err.response?.data?.error === 'demo_limit_reached') {
+      if (err.response?.data?.detail?.error === 'demo_limit_reached') {
+        setDemoLeft(0)
         setDemoLimitModal(true)
         return
       }
@@ -74,18 +86,25 @@ export default function Editor() {
     if (!generationData) throw new Error('Nothing to save.')
     setSaveStatus('Saving...')
     try {
-      const res = await saveProject({
+      const project = {
         name,
-        description: generationData.scene || '',
+        description: (generationData.scene || '').slice(0, 500),
         keyframe_data: generationData,
-      })
+      }
+      if (projectId) {
+        await updateProject(projectId, project)
+        setProjectName(name)
+        setSaveStatus('Saved')
+        return
+      }
+      const res = await saveProject(project)
       setProjectId(res.data.id)
       setProjectName(name)
       setSaveStatus('Saved')
       navigate(`/editor/${res.data.id}`, { replace: true })
     } catch (err) {
       setSaveStatus('Unsaved changes')
-      throw new Error('Failed to save project.')
+      throw new Error(errorMessage(err, 'Failed to save project.'))
     }
   }
 
@@ -145,6 +164,8 @@ export default function Editor() {
           saveStatus={saveStatus}
           demoGenerationsLeft={demoLeft}
           isGuest={isGuest}
+          scene={generationData?.scene}
+          notice={notice}
         />
 
         <TimelinePanel
@@ -160,6 +181,7 @@ export default function Editor() {
           selectedObject={selectedObject}
           projectId={projectId}
           projectName={projectName}
+          hasUnsavedChanges={saveStatus !== 'Saved'}
           onSave={handleSave}
           onFrameJump={setCurrentFrame}
         />

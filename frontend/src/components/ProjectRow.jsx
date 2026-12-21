@@ -1,26 +1,9 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 
+// The API sends UTC times without a zone marker
 function formatDate(iso) {
-  return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
-}
-
-function countKeyframes(project) {
-  try {
-    const data = typeof project.keyframe_data === 'string'
-      ? JSON.parse(project.keyframe_data)
-      : project.keyframe_data
-    return data?.objects?.reduce((s, o) => s + (o.keyframes?.length || 0), 0) || '—'
-  } catch { return '—' }
-}
-
-function countObjects(project) {
-  try {
-    const data = typeof project.keyframe_data === 'string'
-      ? JSON.parse(project.keyframe_data)
-      : project.keyframe_data
-    return data?.objects?.length || '—'
-  } catch { return '—' }
+  return new Date(`${iso}Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
 }
 
 export default function ProjectRow({ project, onDelete }) {
@@ -59,10 +42,10 @@ export default function ProjectRow({ project, onDelete }) {
         {project.name}
       </span>
       <span style={{ fontFamily: "'DM Mono', monospace", fontSize: '13px', color: 'var(--gray-300)' }}>
-        {countObjects(project)}
+        {project.object_count}
       </span>
       <span style={{ fontFamily: "'DM Mono', monospace", fontSize: '13px', color: 'var(--gray-300)' }}>
-        {countKeyframes(project)}
+        {project.keyframe_count}
       </span>
       <span style={{ fontFamily: "'DM Mono', monospace", fontSize: '13px', color: 'var(--gray-500)' }}>
         {formatDate(project.created_at)}
